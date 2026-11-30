@@ -83,6 +83,9 @@ export function auditActionLabel(action: string): string {
     'device.shadow_desired_update': '更新设备期望状态',
     'device.shadow_desired_batch': '批量更新期望状态',
     'device.shadow_rollback': '回滚设备期望状态',
+    'maintenance.create': '创建维护窗口',
+    'maintenance.update': '修改维护窗口',
+    'maintenance.end': '结束维护窗口',
   }
   return labels[action] ?? action
 }
@@ -106,6 +109,12 @@ export function auditActionTagType(action: string): TagType {
       return 'primary'
     case 'device.delete':
       return 'danger'
+    case 'maintenance.create':
+      return 'success'
+    case 'maintenance.update':
+      return 'warning'
+    case 'maintenance.end':
+      return 'info'
     default:
       return 'primary'
   }

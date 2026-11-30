@@ -36,6 +36,7 @@ import {
   fetchMaintenanceSummaries,
   fetchMaintenanceSuppressions,
   fetchMaintenanceWindows,
+  updateMaintenanceWindow,
 } from '@/api/maintenance'
 import {
   createAlertRule,
@@ -64,6 +65,7 @@ import type {
   MaintenanceSuppression,
   MaintenanceSummary,
   MaintenanceWindow,
+  MaintenanceWindowUpdateBody,
   NotificationConfig,
   NotificationConfigPatch,
   NotificationRule,
@@ -802,6 +804,7 @@ const maintenanceWindows = ref<MaintenanceWindow[]>([])
 const maintenanceLoading = ref(false)
 const mwDialogVisible = ref(false)
 const mwSaving = ref(false)
+const mwEditingId = ref('')
 const mwForm = reactive({
   name: '',
   reason: '',
@@ -836,6 +839,7 @@ async function loadMaintenanceWindows(): Promise<void> {
 }
 
 function openCreateMaintenance(): void {
+  mwEditingId.value = ''
   mwForm.name = ''
   mwForm.reason = ''
   mwForm.mode = 'once'
@@ -846,6 +850,34 @@ function openCreateMaintenance(): void {
   mwForm.duration_minutes = 120
   mwForm.scope_mode = 'global'
   mwForm.conditions = emptyConditions()
+  mwDialogVisible.value = true
+  void loadRuleScopeOptions()
+}
+
+function toLocalInput(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+/** 编辑未结束的窗口：把服务端字段还原成与新增一致的表单 */
+function openEditMaintenance(row: MaintenanceWindow): void {
+  mwEditingId.value = row.window_id
+  mwForm.name = row.name
+  mwForm.reason = row.reason ?? ''
+  mwForm.mode = row.mode
+  mwForm.starts_at = toLocalInput(row.starts_at)
+  mwForm.ends_at = toLocalInput(row.ends_at)
+  const rec = row.recurrence
+  mwForm.weekday = rec?.weekday ?? 6
+  mwForm.start = rec?.start ? rec.start.slice(0, 5) : '18:00'
+  mwForm.duration_minutes = rec?.duration_minutes ?? 120
+  mwForm.scope_mode = row.scope ? 'conditions' : 'global'
+  mwForm.conditions = row.scope
+    ? (cloneConditions(row.scope) as AlertRuleConditionNode)
+    : emptyConditions()
   mwDialogVisible.value = true
   void loadRuleScopeOptions()
 }
@@ -904,12 +936,33 @@ async function submitMaintenance(): Promise<void> {
   }
   mwSaving.value = true
   try {
-    await createMaintenanceWindow(body)
-    ElMessage.success('维护窗口已创建')
+    if (mwEditingId.value) {
+      const update: MaintenanceWindowUpdateBody = {
+        name: body.name,
+        // 空串表示清空原因；不传则服务端保持原值
+        reason: mwForm.reason.trim(),
+        scope: body.scope ?? null,
+        mode: body.mode,
+      }
+      if (mwForm.mode === 'once') {
+        update.starts_at = body.starts_at ?? null
+        update.ends_at = body.ends_at ?? null
+      } else {
+        update.recurrence = body.recurrence ?? null
+      }
+      await updateMaintenanceWindow(mwEditingId.value, update)
+      ElMessage.success('维护窗口已更新')
+    } else {
+      await createMaintenanceWindow(body)
+      ElMessage.success('维护窗口已创建')
+    }
     mwDialogVisible.value = false
+    mwEditingId.value = ''
     await loadMaintenanceWindows()
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '创建失败')
+    ElMessage.error(
+      err instanceof Error ? err.message : mwEditingId.value ? '更新失败' : '创建失败',
+    )
   } finally {
     mwSaving.value = false
   }
@@ -1289,8 +1342,17 @@ onBeforeUnmount(() => {
             {{ row.created_by }} · {{ formatDateTime(row.created_at) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="220" fixed="right">
+        <el-table-column label="操作" width="270" fixed="right">
           <template #default="{ row }">
+            <el-button
+              link
+              size="small"
+              type="primary"
+              :disabled="row.status === 'ended'"
+              @click="openEditMaintenance(row)"
+            >
+              编辑
+            </el-button>
             <el-button link size="small" @click="openSummaries(row)">汇总</el-button>
             <el-button link size="small" @click="openSuppressions(row)">抑制记录</el-button>
             <el-button
@@ -1711,7 +1773,11 @@ onBeforeUnmount(() => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="mwDialogVisible" title="新增维护窗口" width="640px">
+    <el-dialog
+      v-model="mwDialogVisible"
+      :title="mwEditingId ? '编辑维护窗口' : '新增维护窗口'"
+      width="640px"
+    >
       <el-form label-width="110px">
         <el-form-item label="名称" required>
           <el-input v-model="mwForm.name" maxlength="64" placeholder="如：冷库机房割接" />
@@ -1808,7 +1874,7 @@ onBeforeUnmount(() => {
       <template #footer>
         <el-button @click="mwDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="mwSaving" @click="submitMaintenance">
-          创建窗口
+          {{ mwEditingId ? '保存修改' : '创建窗口' }}
         </el-button>
       </template>
     </el-dialog>

@@ -1003,6 +1003,9 @@ export interface MaintenanceWindowCreateBody {
   recurrence?: MaintenanceRecurrence | null
 }
 
+/** PATCH /api/maintenance/windows/{id} 入参：字段全部可选；已结束窗口不可改 */
+export type MaintenanceWindowUpdateBody = Partial<MaintenanceWindowCreateBody>
+
 export interface MaintenanceSummary {
   window_id: string
   occurrence_start: string

@@ -914,3 +914,4 @@ npm run test        # vitest run，CI 与本地同一命令
 | `v1.42.0` | 移动端提示层换用 toastification，串行队列保证错误不被后续提示挤掉 |
 | `v1.43.0` | 移动端告警可解释性：告警实时报文新增 `tags` 设备标签快照（v1.43.0 附加字段，旧客户端兼容），标签筛选下实时告警可直接判定是否插入列表，不再只累加角标；概览与告警中心只读展示 `/api/maintenance/windows` 的活动窗口/命中范围/结束时间与下一次开始，解释维护窗口内告警为何被抑制；概览下拉刷新统一为 easy_refresh（[发布说明](docs/releases/v1.43.0.md)） |
 | `v1.44.0` | Web 账号管理新增「强制下线」：调用已存在的 `POST /api/users/{username}/sessions/revoke` 吊销目标账号全部 refresh，二次确认并禁用当前登录账号；提示本次吊销数量，`revoked=0` 明确提示「没有有效会话」；边界写明已签发 access 在剩余 TTL 内仍有效（[发布说明](docs/releases/v1.44.0.md)） |
+| `v1.45.0` | Web 系统设置支持编辑维护窗口：未结束窗口可改名称/原因/形态/时间/静音范围，复用新增表单并走已有 `PATCH /api/maintenance/windows/{id}`；已结束窗口禁用编辑（服务端 400 兜底），审计补齐 `maintenance.create/update/end` 中文标签（[发布说明](docs/releases/v1.45.0.md)） |
