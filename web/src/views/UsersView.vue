@@ -3,11 +3,11 @@
  * 账号与权限管理（仅管理员可见）：
  * - 新建账号：用户名 + 初始口令 + 角色
  * - 行内调整角色、启停账号
- * - 重置口令、删除账号（保护当前登录账号与最后一个管理员）
+ * - 重置口令、强制下线（吊销全部刷新令牌）、删除账号（保护当前登录账号与最后一个管理员）
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { createUser, deleteUser, fetchUsers, updateUser } from '@/api/users'
+import { createUser, deleteUser, fetchUsers, revokeUserSessions, updateUser } from '@/api/users'
 import { getStoredUser } from '@/utils/auth'
 import { formatDateTime } from '@/utils/format'
 import { userRoleLabel, userRoleTagType, type TagType } from '@/utils/labels'
@@ -136,6 +136,36 @@ async function handleReset(): Promise<void> {
   }
 }
 
+// ==================== 强制下线 ====================
+
+const revokingUser = ref('')
+
+async function handleRevokeSessions(row: AppUser): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `确认让 ${row.username} 的全部会话失效？其刷新令牌会立即被吊销，` +
+        '但已签发的访问令牌在剩余有效期内（默认最长 20 分钟）仍可继续调用接口。',
+      '强制下线',
+      { type: 'warning', confirmButtonText: '强制下线', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  revokingUser.value = row.username
+  try {
+    const result = await revokeUserSessions(row.username)
+    ElMessage.success(
+      result.revoked > 0
+        ? `${result.username} 已强制下线，共吊销 ${result.revoked} 个刷新令牌`
+        : `${result.username} 当前没有有效会话`,
+    )
+  } catch {
+    // 错误提示已由 HTTP 层统一处理
+  } finally {
+    revokingUser.value = ''
+  }
+}
+
 // ==================== 删除 ====================
 
 async function handleDelete(row: AppUser): Promise<void> {
@@ -242,9 +272,18 @@ onMounted(loadUsers)
           <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
         </el-table-column>
 
-        <el-table-column label="操作" width="160" fixed="right">
+        <el-table-column label="操作" width="230" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openReset(row)">重置口令</el-button>
+            <el-button
+              link
+              type="warning"
+              :disabled="row.username === currentUsername || revokingUser === row.username"
+              :loading="revokingUser === row.username"
+              @click="handleRevokeSessions(row)"
+            >
+              强制下线
+            </el-button>
             <el-button
               link
               type="danger"

@@ -80,6 +80,12 @@ export interface UserUpdateBody {
   password?: string
 }
 
+/** 强制下线结果：revoked 为本次吊销的 refresh 令牌数量 */
+export interface SessionRevokeResult {
+  username: string
+  revoked: number
+}
+
 // ==================== 设备 / 传感器 ====================
 
 export type DeviceStatus = 'online' | 'offline'
