@@ -43,6 +43,7 @@ AlertItem _alert(
   String? ackNote,
   String? ackedBy,
   DateTime? ackedAt,
+  List<String> tags = const <String>[],
 }) => AlertItem(
   alertId: id,
   deviceId: deviceId,
@@ -57,6 +58,7 @@ AlertItem _alert(
   ackNote: ackNote,
   ackedBy: ackedBy,
   ackedAt: ackedAt,
+  tags: tags,
 );
 
 /// 内存版安全存储，测试不触碰 Keychain / Keystore。
@@ -303,6 +305,15 @@ class _FakeApiClient extends ApiClient {
   @override
   Future<List<DeviceGroup>> fetchGroups({required String token}) async =>
       const <DeviceGroup>[];
+
+  /// 维护窗口：默认无，按用例注入。
+  List<MaintenanceWindowInfo> maintenanceWindows =
+      const <MaintenanceWindowInfo>[];
+
+  @override
+  Future<List<MaintenanceWindowInfo>> fetchMaintenanceWindows({
+    required String token,
+  }) async => maintenanceWindows;
 
   @override
   Future<List<DeviceTagStat>> fetchDeviceTags({required String token}) async {
@@ -1023,6 +1034,112 @@ void main() {
       find.byKey(const ValueKey('alert-row-alt-old')),
     );
     expect(liveTop.dy, lessThan(oldTop.dy));
+  });
+
+  testWidgets('标签筛选下实时告警：载荷带标签则插入，不带则只累加角标', (tester) async {
+    const taggedA = DeviceSummary(
+      deviceId: 'dev-0001',
+      name: '一号机',
+      model: 'Battery-Sensor',
+      firmwareVersion: '1.0.0',
+      groupName: '默认分组',
+      status: 'online',
+      tags: <String>['关键'],
+    );
+    const taggedB = DeviceSummary(
+      deviceId: 'dev-0002',
+      name: '二号机',
+      model: 'Battery-Sensor',
+      firmwareVersion: '1.0.0',
+      groupName: '默认分组',
+      status: 'online',
+      tags: <String>['普通'],
+    );
+    final realtime = _FakeRealtimeService();
+    final api = _FakeApiClient(
+      alerts: <AlertItem>[
+        _alert('alt-t1', 'critical', 'open', tags: const <String>['关键']),
+      ],
+      devices: const <DeviceSummary>[taggedA, taggedB],
+    );
+    final unreadChanges = <int>[];
+    await _pumpAlertCenter(
+      tester,
+      api: api,
+      realtime: realtime,
+      onUnreadChanged: unreadChanges.add,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(_tagChip('关键'));
+    await tester.pumpAndSettle();
+    final baselineUnread = unreadChanges.last;
+
+    // 命中当前标签：按载荷里的标签快照插入列表顶部
+    realtime.emit(
+      AlertEvent(
+        _alert(
+          'alt-hit',
+          'critical',
+          'open',
+          deviceId: 'dev-0001',
+          tags: const <String>['关键'],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('alert-row-alt-hit')), findsOneWidget);
+    expect(unreadChanges.last, greaterThan(baselineUnread));
+
+    // 不属于当前标签：不插入，但角标仍累加（不丢事件）
+    final beforeMiss = unreadChanges.last;
+    realtime.emit(
+      AlertEvent(
+        _alert(
+          'alt-miss',
+          'warning',
+          'open',
+          deviceId: 'dev-0002',
+          tags: const <String>['普通'],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('alert-row-alt-miss')), findsNothing);
+    expect(unreadChanges.last, greaterThan(beforeMiss));
+  });
+
+  testWidgets('维护窗口：进行中的窗口给出范围与抑制说明', (tester) async {
+    final api = _FakeApiClient();
+    api.maintenanceWindows = <MaintenanceWindowInfo>[
+      MaintenanceWindowInfo(
+        windowId: 'mw-1',
+        name: '华东夜间维护',
+        mode: 'once',
+        status: 'scheduled',
+        active: true,
+        currentEnd: DateTime.utc(2026, 11, 30, 18, 30),
+        scope: const <String, dynamic>{
+          'op': 'all',
+          'children': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'dim': 'group',
+              'values': <String>['华东'],
+            },
+          ],
+        },
+      ),
+    ];
+    await _pumpAlertCenter(tester, api: api);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('maintenance-window-banner')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('维护窗口进行中：华东夜间维护'), findsOneWidget);
+    expect(find.textContaining('分组 华东'), findsOneWidget);
+    expect(find.textContaining('告警已被抑制'), findsOneWidget);
   });
 
   testWidgets('HomeShell 角标：新告警累加，进入告警中心后清零', (tester) async {

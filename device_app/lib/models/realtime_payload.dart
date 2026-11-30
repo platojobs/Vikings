@@ -124,6 +124,8 @@ class RealtimeParser {
         aiGenerated: json['aiGenerated'] == true,
         status: 'open',
         createdAt: _time(json['ts']),
+        // v1.43.0：网关在告警报文里带上设备标签快照，标签筛选可直接判定
+        tags: _strList(json['tags']),
       ),
     );
   }
@@ -182,6 +184,17 @@ class RealtimeParser {
   String _str(Object? value, [String fallback = '']) {
     final text = value?.toString() ?? fallback;
     return text;
+  }
+
+  /// 标签数组：缺失或非数组按空处理，脏元素单独丢弃。
+  List<String> _strList(Object? value) {
+    if (value is! List) {
+      return const <String>[];
+    }
+    return value
+        .map((item) => item?.toString().trim() ?? '')
+        .where((item) => item.isNotEmpty)
+        .toList(growable: false);
   }
 
   double _num(Object? value) {

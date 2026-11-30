@@ -51,6 +51,17 @@ String? _asNullableString(Object? value) {
 DateTime? _asTime(Object? value) =>
     value is String ? DateTime.tryParse(value) : null;
 
+/// 字符串数组：缺失或类型不符时返回空数组，避免脏字段影响整条解析。
+List<String> _asStringList(Object? value) {
+  if (value is! List) {
+    return const <String>[];
+  }
+  return value
+      .map((item) => item?.toString().trim() ?? '')
+      .where((item) => item.isNotEmpty)
+      .toList(growable: false);
+}
+
 /// 登录成功后的会话，token 持久化在本地。
 ///
 /// v1.24.0 起同时保存短 TTL access 与可轮换 refresh；旧版本本地会话没有
@@ -703,6 +714,7 @@ class AlertItem {
     this.slaResponseSeconds,
     this.assignee,
     this.escalationCount = 0,
+    this.tags = const <String>[],
   });
 
   final String alertId;
@@ -743,6 +755,12 @@ class AlertItem {
   /// 已发出的超时升级次数
   final int escalationCount;
 
+  /// 告警产生时的设备标签快照（v1.43.0）。
+  ///
+  /// 实时报文携带该字段，端上标签筛选可直接判定是否插入；REST 列表不带，
+  /// 解析结果为空数组，不影响既有筛选逻辑。
+  final List<String> tags;
+
   bool get critical => level == 'critical';
 
   factory AlertItem.fromJson(Map<String, dynamic> json) => AlertItem(
@@ -764,7 +782,92 @@ class AlertItem {
     slaResponseSeconds: _asNullableInt(json['sla_response_seconds']),
     assignee: _asNullableString(json['assignee']),
     escalationCount: _asInt(json['escalation_count']),
+    tags: _asStringList(json['tags']),
   );
+}
+
+/// `GET /api/maintenance/windows`：维护窗口（端上只读展示）。
+///
+/// 网关按 UTC 推导 `active` / `current_end` / `next_start`，端上不再自行计算，
+/// 避免设备时钟偏差造成「明明在窗口内却提示无活动窗口」。
+class MaintenanceWindowInfo {
+  const MaintenanceWindowInfo({
+    required this.windowId,
+    required this.name,
+    required this.mode,
+    required this.status,
+    required this.active,
+    this.currentEnd,
+    this.nextStart,
+    this.scope,
+  });
+
+  final String windowId;
+  final String name;
+
+  /// once / weekly
+  final String mode;
+
+  /// scheduled / ended
+  final String status;
+
+  /// 当前时刻是否命中该窗口的一次发生。
+  final bool active;
+  final DateTime? currentEnd;
+  final DateTime? nextStart;
+
+  /// 命中范围条件树；null 表示全部设备。
+  final Map<String, dynamic>? scope;
+
+  factory MaintenanceWindowInfo.fromJson(Map<String, dynamic> json) {
+    final rawScope = json['scope'];
+    return MaintenanceWindowInfo(
+      windowId: _asString(json['window_id']),
+      name: _asString(json['name']),
+      mode: _asString(json['mode'], 'once'),
+      status: _asString(json['status'], 'scheduled'),
+      active: json['active'] == true,
+      currentEnd: _asTime(json['current_end']),
+      nextStart: _asTime(json['next_start']),
+      scope: rawScope is Map<String, dynamic> && rawScope.isNotEmpty
+          ? rawScope
+          : null,
+    );
+  }
+
+  /// 命中范围的最小可读描述：没有范围即全部设备，条件树按叶子扁平展开。
+  String get scopeLabel {
+    final raw = scope;
+    if (raw == null) {
+      return '全部设备';
+    }
+    final parts = <String>[];
+    void visit(Object? node) {
+      if (node is! Map<String, dynamic>) {
+        return;
+      }
+      final children = node['children'];
+      if (children is List) {
+        for (final child in children) {
+          visit(child);
+        }
+        return;
+      }
+      final dim = _asString(node['dim']);
+      final label = const <String, String>{
+        'group': '分组',
+        'tag': '标签',
+        'device': '设备',
+      }[dim];
+      final values = _asStringList(node['values']);
+      if (label != null && values.isNotEmpty) {
+        parts.add('$label ${values.join('、')}');
+      }
+    }
+
+    visit(raw);
+    return parts.isEmpty ? '自定义范围' : parts.join(' · ');
+  }
 }
 
 /// `GET /api/alerts/summary`：告警中心角标与概览使用。

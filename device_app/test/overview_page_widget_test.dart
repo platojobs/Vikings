@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:easy_refresh/easy_refresh.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iot_device_app/models/mobile_api_models.dart';
@@ -46,6 +47,10 @@ class _FakeOverviewApi extends ApiClient {
   Object? error;
   int calls = 0;
 
+  /// 维护窗口：默认无，按用例注入。
+  List<MaintenanceWindowInfo> maintenanceWindows =
+      const <MaintenanceWindowInfo>[];
+
   @override
   Future<StatsOverview> fetchStatsOverview({required String token}) async {
     calls += 1;
@@ -55,6 +60,11 @@ class _FakeOverviewApi extends ApiClient {
     }
     return overview;
   }
+
+  @override
+  Future<List<MaintenanceWindowInfo>> fetchMaintenanceWindows({
+    required String token,
+  }) async => maintenanceWindows;
 
   @override
   Future<List<SensorReading>> fetchLatestReadings({
@@ -187,13 +197,50 @@ void main() {
     expect(api.calls, 1);
 
     api.overview = _stats(total: 4, online: 3);
-    unawaited(
-      tester.state<RefreshIndicatorState>(find.byType(RefreshIndicator)).show(),
-    );
+    // v1.43.0：与看板/告警中心统一为 easy_refresh，触发方式从
+    // RefreshIndicatorState.show() 改为读取 EasyRefresh 控制器；
+    // 断言仍是「重新请求 + 页面数据更新」，强度不变。
+    final controller = tester
+        .widget<EasyRefresh>(find.byType(EasyRefresh))
+        .controller!;
+    unawaited(controller.callRefresh());
     await tester.pumpAndSettle();
+    // easy_refresh 完成后还有 1 秒收尾计时器，推进掉避免 pending timer 报错
+    await tester.pump(const Duration(seconds: 1));
 
     expect(api.calls, 2);
     expect(find.text('75%'), findsOneWidget);
+  });
+
+  testWidgets('维护窗口进行中：概览给出活动窗口与命中范围', (tester) async {
+    final api = _FakeOverviewApi(overview: _stats());
+    api.maintenanceWindows = <MaintenanceWindowInfo>[
+      MaintenanceWindowInfo(
+        windowId: 'mw-1',
+        name: '华东夜间维护',
+        mode: 'weekly',
+        status: 'scheduled',
+        active: true,
+        currentEnd: DateTime.utc(2026, 11, 30, 18, 30),
+        scope: const <String, dynamic>{
+          'op': 'all',
+          'children': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'dim': 'tag',
+              'values': <String>['冷库', '冷链'],
+            },
+          ],
+        },
+      ),
+    ];
+    await _pumpOverview(tester, api: api);
+
+    expect(
+      find.byKey(const ValueKey('maintenance-window-banner')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('维护窗口进行中：华东夜间维护'), findsOneWidget);
+    expect(find.textContaining('标签 冷库、冷链'), findsOneWidget);
   });
 
   testWidgets('数据不足 24 小时时如实提示，不补假点', (tester) async {

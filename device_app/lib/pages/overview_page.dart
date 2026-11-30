@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:easy_refresh/easy_refresh.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -12,6 +13,8 @@ import '../services/app_storage.dart';
 import '../services/board_realtime_service.dart';
 import '../services/session_refresh.dart';
 import '../widgets/app_feedback.dart';
+import '../widgets/app_refresh.dart';
+import '../widgets/maintenance_banner.dart';
 import 'login_page.dart';
 
 /// 概览：HomeShell 的默认 tab（第 0 页）。
@@ -82,7 +85,16 @@ class _OverviewPageState extends State<OverviewPage>
   String? _notice;
 
   StatsOverview _stats = StatsOverview.empty;
+
+  /// 维护窗口只读快照：解释「未处理告警为什么没有随上报增加」。
+  List<MaintenanceWindowInfo> _maintenanceWindows =
+      const <MaintenanceWindowInfo>[];
   int _requestSeq = 0;
+
+  /// 与看板、告警中心共用 easy_refresh 外观；只提供下拉刷新，概览不分页。
+  final EasyRefreshController _refreshController = EasyRefreshController(
+    controlFinishRefresh: true,
+  );
 
   bool _appVisible = true;
   StreamSubscription<RealtimeEvent>? _eventSub;
@@ -143,6 +155,7 @@ class _OverviewPageState extends State<OverviewPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _cancellation.cancel();
+    _refreshController.dispose();
     widget.feedPolling?.removeListener(_syncLiveLifecycle);
     _refreshDebounce?.cancel();
     _pollTimer?.cancel();
@@ -305,11 +318,20 @@ class _OverviewPageState extends State<OverviewPage>
     final client = _createApiClient(_baseUrl);
     try {
       final stats = await client.fetchStatsOverview(token: session.token);
+      List<MaintenanceWindowInfo> maintenance = _maintenanceWindows;
+      try {
+        maintenance = await client.fetchMaintenanceWindows(
+          token: session.token,
+        );
+      } on ApiException catch (_) {
+        // 维护窗口提示失败不影响概览数据，沿用上一次结果
+      }
       if (!mounted || requestId != _requestSeq) {
         return;
       }
       setState(() {
         _stats = stats;
+        _maintenanceWindows = maintenance;
         _loading = false;
         _error = null;
         _errorVisible = false;
@@ -339,6 +361,22 @@ class _OverviewPageState extends State<OverviewPage>
     } finally {
       client.close();
     }
+  }
+
+  /// 下拉刷新：与看板/告警中心同一套 easy_refresh 反馈，失败时标记刷新失败。
+  Future<void> _handleRefresh() async {
+    await _load();
+    if (!mounted) {
+      return;
+    }
+    final result = _errorVisible
+        ? IndicatorResult.fail
+        : IndicatorResult.success;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _refreshController.finishRefresh(result);
+      }
+    });
   }
 
   String _describe(ApiException error) {
@@ -441,8 +479,10 @@ class _OverviewPageState extends State<OverviewPage>
         ],
       ),
       body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: () => _load(),
+        child: EasyRefresh(
+          controller: _refreshController,
+          header: appRefreshHeader(),
+          onRefresh: _handleRefresh,
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
@@ -453,6 +493,10 @@ class _OverviewPageState extends State<OverviewPage>
                 _buildAccountBar(session),
                 const SizedBox(height: 8),
                 _buildRealtimeBar(),
+                if (_maintenanceWindows.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  MaintenanceWindowBanner(windows: _maintenanceWindows),
+                ],
                 const SizedBox(height: 12),
                 if (_loading && _stats.deviceTotal == 0)
                   const Padding(

@@ -36,6 +36,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -59,6 +60,7 @@ from app.mqtt.credentials import (  # noqa: E402
 
 MQTT_HOST = "127.0.0.1"
 MQTT_PORT = 1883
+E2E_DEVICE_TAG = "e2e-tagged"
 MQTT_WS_PORT = 9001
 GATEWAY_URL = "http://127.0.0.1:8000"
 
@@ -589,6 +591,76 @@ def login(ctx: Context) -> str:
     return (
         f"admin 登录成功（access TTL={data.get('expires_in')}s、"
         f"token 长度 {len(ctx.token)}、refresh 长度 {len(ctx.refresh_token)}）"
+    )
+
+
+def seed_tagged_device(ctx: Context) -> str:
+    """主设备提前建档并打标签，让首条真实告警报文携带 tags 快照。"""
+    _register_device(ctx, ctx.device_id, "E2E 主设备")
+    result = api(
+        ctx,
+        "POST",
+        "/api/devices/tags/batch",
+        json={"device_ids": [ctx.device_id], "add": [E2E_DEVICE_TAG]},
+    )
+    if int(result.get("added") or 0) != 1:
+        raise RuntimeError(f"设备标签未写入：{result}")
+    return f"设备 {ctx.device_id} 已建档并打标签 {E2E_DEVICE_TAG}"
+
+
+def verify_maintenance_window_contract(ctx: Context) -> str:
+    """移动端维护窗口只读卡片依赖的字段（active/current_end/next_start/scope）。
+
+    窗口范围指向一个无人使用的标签，既验证活动窗口的时间推导，又不会抑制
+    后续主设备的真实告警；验证后立即结束，避免影响其他用例。
+    """
+    now = datetime.now(timezone.utc)
+    begin = now - timedelta(minutes=5)
+    created = api(
+        ctx,
+        "POST",
+        "/api/maintenance/windows",
+        json={
+            "name": "E2E 移动端维护窗口可见性",
+            "reason": "e2e 只读卡片验收",
+            "scope": {
+                "op": "all",
+                "children": [
+                    {"dim": "tag", "values": ["e2e-never-used"]},
+                ],
+            },
+            "mode": "weekly",
+            "recurrence": {
+                "weekday": begin.weekday(),
+                "start": begin.strftime("%H:%M"),
+                "duration_minutes": 30,
+            },
+        },
+    )
+    window_id = created["window_id"]
+    rows = api(ctx, "GET", "/api/maintenance/windows")
+    row = next((item for item in rows if item["window_id"] == window_id), None)
+    if row is None:
+        raise RuntimeError(f"维护窗口列表未返回 {window_id}")
+    if row.get("active") is not True or not row.get("current_end"):
+        raise RuntimeError(f"活动窗口缺少 active/current_end：{row}")
+    if not row.get("next_start"):
+        raise RuntimeError(f"活动周期窗口缺少 next_start：{row}")
+    scope = row.get("scope") or {}
+    leaves = scope.get("children") or []
+    if not leaves or leaves[0].get("dim") != "tag" or "e2e-never-used" not in (
+        leaves[0].get("values") or []
+    ):
+        raise RuntimeError(f"维护窗口范围未按条件树返回：{scope}")
+
+    ended = api(ctx, "POST", f"/api/maintenance/windows/{window_id}/end")
+    if ended.get("status") != "ended" or ended.get("active") is not False:
+        raise RuntimeError(f"窗口结束后状态不对：{ended}")
+    if ended.get("next_start") is not None:
+        raise RuntimeError(f"已结束窗口不应再有 next_start：{ended}")
+    return (
+        f"维护窗口 {window_id} active=True、current_end/next_start 有值；"
+        f"范围按条件树返回（标签 e2e-never-used）；结束后 active=False"
     )
 
 
@@ -1166,9 +1238,15 @@ def verify_realtime_alert(ctx: Context) -> str:
     ctx.alert_id = payload.get("alertId")
     if not ctx.alert_id:
         raise RuntimeError(f"告警推送缺少 alertId：{payload}")
+    tags = payload.get("tags") or []
+    if E2E_DEVICE_TAG not in tags:
+        raise RuntimeError(
+            f"告警推送未携带设备标签快照 {E2E_DEVICE_TAG}：tags={tags}"
+        )
     return (
         f"WebSocket 收到告警 alertId={ctx.alert_id} "
-        f"level={payload.get('level')} metric={payload.get('metric')}"
+        f"level={payload.get('level')} metric={payload.get('metric')} "
+        f"tags={tags}"
     )
 
 
@@ -2575,6 +2653,13 @@ def main() -> int:
         rep.run("ws_connected", lambda: connect_ws(ctx))
         rep.run("mqtt_auth_isolation", lambda: verify_mqtt_auth_isolation(ctx))
         rep.run("credential_rotation_api", lambda: verify_credential_rotation_api(ctx))
+        # v1.43.0：先验证移动端维护窗口只读契约，再给主设备打标签，
+        # 让 simulator 产生的首条告警报文带上 tags 快照。
+        rep.run(
+            "maintenance_window_contract",
+            lambda: verify_maintenance_window_contract(ctx),
+        )
+        rep.run("seed_tagged_device", lambda: seed_tagged_device(ctx))
         rep.run("simulator", lambda: start_simulator(ctx))
         rep.run("realtime_report", lambda: verify_realtime_report(ctx))
         # 先查 REST 快照：此时设备仍在线，可同时验证设备与最新值

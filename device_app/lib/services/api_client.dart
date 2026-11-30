@@ -272,6 +272,14 @@ class ApiClient {
     return _mapList(data, DeviceTagStat.fromJson);
   }
 
+  /// v1.43.0 维护窗口列表（只读）：端上仅用于提示「当前是否在维护窗口内」。
+  Future<List<MaintenanceWindowInfo>> fetchMaintenanceWindows({
+    required String token,
+  }) async {
+    final data = await _send('GET', '/api/maintenance/windows', token: token);
+    return _mapList(data, MaintenanceWindowInfo.fromJson);
+  }
+
   /// 每设备最新一条上报。
   ///
   /// 传入 [deviceIds] 时只取当前已加载页的设备，避免一次拉取全量设备最新值；

@@ -176,6 +176,7 @@ Broker 的 1883（MQTT over TCP）与 9001（MQTT over WebSocket）**均关闭�
   "threshold": 3.2,
   "message": "设备 dev-0001 电池电压 2.91V 已低于安全阈值 3.2V，存在随时掉电风险，建议立即安排现场更换电池。",
   "aiGenerated": true,
+  "tags": ["冷库", "关键"],
   "matchedRule": {
     "rule_id": 12,
     "rule_name": "电压过低-严重",
@@ -190,6 +191,9 @@ Broker 的 1883（MQTT over TCP）与 9001（MQTT over WebSocket）**均关闭�
 ```
 
 `matchedRule` 为 v1.34.0 附加字段：命中的规则快照（规则后续被修改/删除也不影响这条报文的解释）。
+`tags` 为 v1.43.0 附加字段：告警产生时该设备的标签快照（按标签名升序）；设备无标签时为空数组。
+移动端在标签筛选下据此判定实时告警是否插入列表，不缓存设备标签、不产生假阳性；旧网关不发该字段时
+按空数组处理（只累加未读角标，列表以服务端筛选结果为准）。
 附加字段不破坏旧客户端解析；`device_alert.matched_rule` 与之一致，历史告警为 `null`。
 
 ### 2.6 设备分组变更 `device/system/group`（v1.14.0）
@@ -867,6 +871,9 @@ v1.38.0 的迁移 `0013_rule_conditions` 只新增 `alert_rule.conditions` 列�
   跨天时延续到次日，`next_start` 在窗口内指向下一个周期。
 - 重叠窗口都可命中，但同一上报只记到最早创建（id 最小）的窗口，汇总不重复计数。
 - 窗口开始前已存在的 open 告警不受影响；窗口只拦截新的判定结果。
+- 移动端（v1.43.0）概览与告警中心只读展示 `GET /api/maintenance/windows`：
+  活动窗口展示名称、范围（条件树叶子扁平化）与 `current_end`；无活动窗口时展示最近一次
+  `next_start`。移动端不提供创建/修改/结束入口，写操作仍在 Web 系统设置。
 - 汇总只落站内（窗口 `summaries` 接口 + Web 展示），不额外发通知：计划内维护的
   汇总属于事后复盘信息，发通知会制造噪音；critical 压制条数在汇总中单独字段呈现。
 
@@ -1311,7 +1318,7 @@ v1.11.0 拆掉「首屏 100 台」与「告警 pageSize=50」两个客户端上�
 | 分页 | `pageSize=20`，滚动到页脚请求 `page+1` 并追加；加载中 / `page * pageSize >= total`（没有更多）/ 首页空态三态可读 |
 | 每行 | 设备（名称优先，取 `GET /api/devices?pageSize=200` 的本地映射，缺失时回落 `device_id`）、`metric`、`value`、`threshold`、`level`（warning/critical）、`created_at`、`status`；已确认行展示 `acked_by` / `acked_at` / `ack_note`，历史行显示「历史确认（无处置记录）」 |
 | 批量确认 | 仅 open 行可勾选；`POST /api/alerts/bulk-ack` 一次提交（可选 `note` ≤500 字），成功后按 `acked` 移除行、`total` 与未读角标同步减少；`already_acked` / `not_found` 在页面提示，不当作成功数量 |
-| 实时 | `device/system/alert`（报文见 2.5）按 `alertId` 去重；满足当前 level/status/device 筛选时插入列表顶部，否则只累加角标；实时断开时 15 秒轮询第 1 页 + `summary` 补齐 |
+| 实时 | `device/system/alert`（报文见 2.5）按 `alertId` 去重；满足当前 level/status/device/**tag** 筛选时插入列表顶部，否则只累加角标（v1.43.0 起报文的 `tags` 快照直接参与判定，旧网关缺字段时退回只累加角标）；实时断开时 15 秒轮询第 1 页 + `summary` 补齐 |
 | 角标口径 | 本地未读计数：初始 = `GET /api/alerts/summary.open`；实时新增 +1；进入告警中心清零；页面不可见时的轮询以服务端 `open` 总数取大值补齐，页面可见时保持清零口径 |
 | 权限 | 与 3.10.2 一致：viewer 可勾选但批量确认按钮禁用并提示；operator/admin 可提交；403 提示后禁用本轮写操作；401 清会话回登录页 |
 | 兼容 | `GET /api/alerts` 不传新参数时行为不变；v1.21.0 起级别收窄为 warning/critical，`info`/`notice` 返回 422（规则引擎从未产出这两级，无历史行受影响） |

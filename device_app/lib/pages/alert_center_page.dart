@@ -15,6 +15,7 @@ import '../services/board_realtime_service.dart';
 import '../services/realtime_transport.dart';
 import '../widgets/app_feedback.dart';
 import '../widgets/app_refresh.dart';
+import '../widgets/maintenance_banner.dart';
 import 'login_page.dart';
 
 /// 按网关地址创建 REST 客户端；测试可注入 fake。
@@ -108,6 +109,10 @@ class _AlertCenterPageState extends State<AlertCenterPage>
   /// v1.35.0 标签筛选：空串代表全部标签，与级别/状态/设备组合生效。
   String _tag = '';
   List<DeviceTagStat> _tags = const <DeviceTagStat>[];
+
+  /// 维护窗口只读快照：随列表刷新更新，用于解释「告警为什么变少」。
+  List<MaintenanceWindowInfo> _maintenanceWindows =
+      const <MaintenanceWindowInfo>[];
 
   /// P2-3（v1.25.0）：设备筛选改为输入关键词远程查询，首屏不再拉 200 台。
   static const int _deviceSearchPageSize = 20;
@@ -345,11 +350,20 @@ class _AlertCenterPageState extends State<AlertCenterPage>
       } on ApiException catch (_) {
         // 标签列表失败不影响告警列表，沿用上一次可用选项
       }
+      List<MaintenanceWindowInfo> maintenance = _maintenanceWindows;
+      try {
+        maintenance = await client.fetchMaintenanceWindows(
+          token: session.token,
+        );
+      } on ApiException catch (_) {
+        // 维护窗口提示失败不影响告警列表，沿用上一次结果
+      }
       if (!mounted || requestId != _requestSeq) {
         return;
       }
       setState(() {
         _tags = tags;
+        _maintenanceWindows = maintenance;
         _alerts = page.items;
         _page = page.page <= 0 ? 1 : page.page;
         _total = page.total;
@@ -900,9 +914,9 @@ class _AlertCenterPageState extends State<AlertCenterPage>
     if (_deviceId.isNotEmpty && alert.deviceId != _deviceId) {
       return false;
     }
-    // 标签归属不在告警载荷里，实时新增无法本地判定；为避免误插入（假阳性），
-    // 标签筛选生效时实时告警只累加角标，列表以服务端筛选结果为准。
-    if (_tag.isNotEmpty) {
+    // v1.43.0：告警报文已带设备标签快照，标签筛选可直接判定；
+    // 旧网关不带 tags 时退回「只累加角标」，宁可暂缺也不误插入。
+    if (_tag.isNotEmpty && !alert.tags.contains(_tag)) {
       return false;
     }
     return true;
@@ -1074,6 +1088,11 @@ class _AlertCenterPageState extends State<AlertCenterPage>
             ),
             if (_notice != null) _buildBanner(_notice!, FeedbackKind.info),
             if (_error != null) _buildBanner(_error!, FeedbackKind.error),
+            if (_maintenanceWindows.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: MaintenanceWindowBanner(windows: _maintenanceWindows),
+              ),
             if (!_canWrite && _session?.role == 'viewer')
               _buildBanner('当前账号为只读（viewer），批量确认已禁用。', FeedbackKind.warning),
             if (_session?.role != 'viewer' && _writeBlockedReason != null)

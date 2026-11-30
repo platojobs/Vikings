@@ -132,6 +132,9 @@ async def handle_report_alerts(
                 "threshold": float(alert.threshold),
                 "message": alert.message,
                 "aiGenerated": alert.ai_generated,
+                # v1.43.0：携带设备标签快照，端上标签筛选时可直接判定是否插入，
+                # 不必再维护 deviceId→标签缓存（避免缓存过期造成假阳性）。
+                "tags": list(tag_names),
                 "matchedRule": matched_rule,
                 "ts": int(now.timestamp() * 1000),
             }

@@ -82,6 +82,7 @@ void main() {
           'threshold': 3.2,
           'message': '电压过低，请更换电池',
           'aiGenerated': true,
+          'tags': <String>['冷库', '关键'],
           'ts': 1762137600000,
         }),
       );
@@ -92,6 +93,7 @@ void main() {
       expect(alert.critical, isTrue);
       expect(alert.aiGenerated, isTrue);
       expect(alert.status, 'open');
+      expect(alert.tags, const <String>['冷库', '关键']);
       expect(alert.createdAt?.isUtc, isTrue);
     });
 
@@ -182,11 +184,16 @@ void main() {
     test('非 JSON、缺关键字段与无关 Topic 均返回 null', () {
       expect(parser.parse('device/system/alert', 'not-json'), isNull);
       expect(
-        parser.parse('device/system/alert', jsonEncode(<String, dynamic>{'deviceId': 'dev-1'}),
+        parser.parse(
+          'device/system/alert',
+          jsonEncode(<String, dynamic>{'deviceId': 'dev-1'}),
         ),
         isNull,
       );
-      expect(parser.parse('device/dev-1/cmd', jsonEncode(<String, dynamic>{})), isNull);
+      expect(
+        parser.parse('device/dev-1/cmd', jsonEncode(<String, dynamic>{})),
+        isNull,
+      );
     });
   });
 

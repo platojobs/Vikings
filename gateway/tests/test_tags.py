@@ -184,6 +184,14 @@ def test_tag_filters_for_devices_alerts_and_exports(tmp_path):
                     session, _report(device_id, voltage=3.19), device_id, group_name=""
                 )
                 assert hits, f"{device_id} 应命中默认电压规则"
+                # v1.43.0：实时告警报文携带告警产生时的设备标签快照，
+                # 移动端标签筛选可直接判定是否插入。
+                expected_tags = {
+                    "dev-east": ["east", "key"],
+                    "dev-west": ["west"],
+                    "dev-none": [],
+                }[device_id]
+                assert hits[0]["tags"] == expected_tags, hits[0]
                 session.add(
                     SensorRecord(
                         device_id=device_id, temperature=25, humidity=55, voltage=3.19,
